@@ -153,7 +153,7 @@ export default function ArcadePage() {
     }
 
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.metaKey || e.ctrlKey || e.altKey) {
+      if (e.repeat || e.metaKey || e.ctrlKey || e.altKey) {
         return;
       }
       const target = e.target as HTMLElement | null;

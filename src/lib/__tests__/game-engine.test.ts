@@ -365,4 +365,45 @@ describe("Commit Runner deterministic game engine", () => {
     expect(Number.isInteger(runA.score)).toBe(true);
     expect(runA.score).toBeLessThanOrEqual(maxTheoreticalScore(10_000));
   });
+
+  it("skips collectible and powerup pickups in the same substep once an obstacle crash sets gameover", () => {
+    const base = createInitialGameState({ seed: 55 });
+
+    // Place a fatal MERGE CONFLICT alongside an overlapping COMMIT and EssayAI power-up
+    const forwardOrder = withEntities(base, [
+      makeMergeConflict("mc-fatal-overlap", base.runner.x + 8, base.groundY),
+      makeCommit("c-post-crash", base.runner.x + 8, base.groundY - 28),
+      makePowerUp(
+        "pu-post-crash",
+        "essayai",
+        base.runner.x + 8,
+        base.groundY - 30,
+      ),
+    ]);
+    const reversedOrder = withEntities(base, [
+      makeCommit("c-post-crash-rev", base.runner.x + 8, base.groundY - 28),
+      makePowerUp(
+        "pu-post-crash-rev",
+        "essayai",
+        base.runner.x + 8,
+        base.groundY - 30,
+      ),
+      makeMergeConflict("mc-fatal-overlap-rev", base.runner.x + 8, base.groundY),
+    ]);
+
+    for (const candidate of [forwardOrder, reversedOrder]) {
+      const res = stepGameState(candidate, {}, 1 / 60);
+      const crashEvent = res.events.find((e) => e.type === "crash");
+
+      expect(res.state.phase).toBe("gameover");
+      expect(crashEvent).toBeDefined();
+      expect(res.events.some((e) => e.type === "collect")).toBe(false);
+      expect(res.events.some((e) => e.type === "powerup")).toBe(false);
+      expect(res.state.stats.commitsCollected).toBe(0);
+      expect(res.state.multiplierTimerSec).toBe(0);
+      expect(res.state.score).toBe(
+        crashEvent?.type === "crash" ? crashEvent.score : -1,
+      );
+    }
+  });
 });

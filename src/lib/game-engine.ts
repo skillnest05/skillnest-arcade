@@ -614,18 +614,91 @@ function stepSingleChunk(state: GameState, dtSec: number): StepResult {
     });
   }
 
-  // Collision pass
+  // Collision pass 1: resolve obstacles first so fatal crashes suppress same-step pickups
   const runnerStateForBox: GameState = { ...state, runner };
   const hitbox = getRunnerHitbox(runnerStateForBox);
-  // Generous pickup hitbox for collectibles
+  const survivingAfterObstacles: GameEntity[] = [];
+
+  for (const entity of movedEntities) {
+    if (entity.collected || entity.smashed) {
+      continue;
+    }
+
+    if (entity.kind !== "merge_conflict" && entity.kind !== "firewall") {
+      survivingAfterObstacles.push(entity);
+      continue;
+    }
+
+    const obsLeft = entity.x + 4;
+    const obsRight = entity.x + entity.width - 4;
+    const obsTop = entity.y + 4;
+    const obsBottom = entity.y + entity.height;
+
+    if (
+      phase === "playing" &&
+      boxesOverlap(
+        hitbox.left,
+        hitbox.top,
+        hitbox.right,
+        hitbox.bottom,
+        obsLeft,
+        obsTop,
+        obsRight,
+        obsBottom,
+      )
+    ) {
+      if (nextTurboTimer > 0) {
+        events.push({
+          type: "shieldBreak",
+          powerUp: "apix",
+          x: entity.x + entity.width / 2,
+          y: entity.y + entity.height / 2,
+        });
+        obstaclesCleared += 1;
+        continue;
+      }
+
+      if (nextInvulnTimer > 0) {
+        survivingAfterObstacles.push(entity);
+        continue;
+      }
+
+      if (shieldCharges > 0) {
+        shieldCharges -= 1;
+        nextInvulnTimer = INVULN_AFTER_SHIELD_SEC;
+        events.push({
+          type: "shieldBreak",
+          powerUp: "nexusdesk",
+          x: entity.x + entity.width / 2,
+          y: entity.y + entity.height / 2,
+        });
+        obstaclesCleared += 1;
+        continue;
+      }
+
+      phase = "gameover";
+      const finalScore = Math.floor(rawScore);
+      events.push({
+        type: "crash",
+        x: runnerCenterX,
+        y: runnerCenterY,
+        score: finalScore,
+      });
+    }
+
+    survivingAfterObstacles.push(entity);
+  }
+
+  // Collision pass 2: collectibles/powerups only trigger while still playing
   const pickupLeft = runner.x - 2;
   const pickupRight = runner.x + runner.width + 4;
   const pickupTop = runner.y - activeHeight - 4;
   const pickupBottom = runner.y + 2;
 
   const resolvedEntities: GameEntity[] = [];
-  for (const entity of movedEntities) {
-    if (entity.collected || entity.smashed) {
+  for (const entity of survivingAfterObstacles) {
+    if (phase !== "playing") {
+      resolvedEntities.push(entity);
       continue;
     }
 
@@ -692,66 +765,6 @@ function stepSingleChunk(state: GameState, dtSec: number): StepResult {
         });
         continue;
       }
-      resolvedEntities.push(entity);
-      continue;
-    }
-
-    // Obstacle collision check (merge_conflict / firewall)
-    const obsLeft = entity.x + 4;
-    const obsRight = entity.x + entity.width - 4;
-    const obsTop = entity.y + 4;
-    const obsBottom = entity.y + entity.height;
-
-    if (
-      phase === "playing" &&
-      boxesOverlap(
-        hitbox.left,
-        hitbox.top,
-        hitbox.right,
-        hitbox.bottom,
-        obsLeft,
-        obsTop,
-        obsRight,
-        obsBottom,
-      )
-    ) {
-      if (nextTurboTimer > 0) {
-        events.push({
-          type: "shieldBreak",
-          powerUp: "apix",
-          x: entity.x + entity.width / 2,
-          y: entity.y + entity.height / 2,
-        });
-        obstaclesCleared += 1;
-        continue;
-      }
-
-      if (nextInvulnTimer > 0) {
-        resolvedEntities.push(entity);
-        continue;
-      }
-
-      if (shieldCharges > 0) {
-        shieldCharges -= 1;
-        nextInvulnTimer = INVULN_AFTER_SHIELD_SEC;
-        events.push({
-          type: "shieldBreak",
-          powerUp: "nexusdesk",
-          x: entity.x + entity.width / 2,
-          y: entity.y + entity.height / 2,
-        });
-        obstaclesCleared += 1;
-        continue;
-      }
-
-      phase = "gameover";
-      const finalScore = Math.floor(rawScore);
-      events.push({
-        type: "crash",
-        x: runnerCenterX,
-        y: runnerCenterY,
-        score: finalScore,
-      });
     }
 
     resolvedEntities.push(entity);
