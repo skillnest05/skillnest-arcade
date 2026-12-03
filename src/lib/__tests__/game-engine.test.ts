@@ -406,4 +406,44 @@ describe("Commit Runner deterministic game engine", () => {
       );
     }
   });
+
+  it("keeps runner sliding through a FIREWALL after a brief 80ms tap-and-release, while allowing immediate jump-cancel and release after hold", () => {
+    const base = createInitialGameState({ seed: 77 });
+    let tapState = withEntities(base, [
+      makeFirewall("fw-tap", base.runner.x + 110, base.groundY),
+    ]);
+
+    // Brief 80ms button tap / key tap (~5 frames at 60fps), then release
+    for (let i = 0; i < 5; i++) {
+      tapState = stepGameState(tapState, { slide: true }, 1 / 60).state;
+    }
+    expect(tapState.runner.isSliding).toBe(true);
+
+    for (let i = 0; i < 40; i++) {
+      tapState = stepGameState(tapState, { slide: false }, 1 / 60).state;
+    }
+    expect(tapState.phase).toBe("playing");
+
+    // Once the tap slide duration finishes (~0.75s total), runner returns upright
+    for (let i = 0; i < 15; i++) {
+      tapState = stepGameState(tapState, { slide: false }, 1 / 60).state;
+    }
+    expect(tapState.runner.isSliding).toBe(false);
+
+    // Jump immediately cancels an active tap-slide
+    let cancelState = stepGameState(base, { slide: true }, 1 / 60).state;
+    expect(cancelState.runner.isSliding).toBe(true);
+    cancelState = stepGameState(cancelState, { jump: true, slide: false }, 1 / 60).state;
+    expect(cancelState.runner.isSliding).toBe(false);
+    expect(cancelState.runner.vy).toBeLessThan(0);
+
+    // Holding slide > 0.7s stands upright immediately on release
+    let holdState = base;
+    for (let i = 0; i < 45; i++) {
+      holdState = stepGameState(holdState, { slide: true }, 1 / 60).state;
+    }
+    expect(holdState.runner.isSliding).toBe(true);
+    holdState = stepGameState(holdState, { slide: false }, 1 / 60).state;
+    expect(holdState.runner.isSliding).toBe(false);
+  });
 });

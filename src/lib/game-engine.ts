@@ -25,6 +25,7 @@ export interface RunnerState {
   standingHeight: number;
   slidingHeight: number;
   isSliding: boolean;
+  slideTimerSec: number;
   jumpsUsed: number;
   maxJumps: number;
   runCycle: number;
@@ -102,6 +103,7 @@ export const GRAVITY = 1900;
 export const JUMP_VELOCITY = -650;
 export const DOUBLE_JUMP_VELOCITY = -590;
 export const FAST_FALL_VELOCITY = 760;
+export const SLIDE_TAP_DURATION_SEC = 0.65;
 
 export const BASE_SPEED = 360;
 export const MAX_BASE_SPEED = 640;
@@ -207,6 +209,7 @@ export function createInitialGameState(options?: {
       standingHeight: RUNNER_STANDING_HEIGHT,
       slidingHeight: RUNNER_SLIDING_HEIGHT,
       isSliding: false,
+      slideTimerSec: 0,
       jumpsUsed: 0,
       maxJumps: 2,
       runCycle: 0,
@@ -274,6 +277,7 @@ export function jump(state: GameState): GameState {
       ...state.runner,
       vy,
       isSliding: false,
+      slideTimerSec: 0,
       jumpsUsed: state.runner.jumpsUsed + 1,
     },
     stats: {
@@ -296,7 +300,20 @@ export function setSlide(state: GameState, active: boolean): GameState {
       ? Math.max(state.runner.vy, FAST_FALL_VELOCITY)
       : state.runner.vy;
 
-  if (state.runner.isSliding === active && nextVy === state.runner.vy) {
+  const nextSlideTimer = active
+    ? state.runner.isSliding
+      ? state.runner.slideTimerSec
+      : SLIDE_TAP_DURATION_SEC
+    : state.runner.slideTimerSec;
+
+  // Keep brief tap-slides active until the minimum tap window finishes.
+  const nextSliding = active || state.runner.slideTimerSec > 0;
+
+  if (
+    state.runner.isSliding === nextSliding &&
+    state.runner.slideTimerSec === nextSlideTimer &&
+    nextVy === state.runner.vy
+  ) {
     return state;
   }
 
@@ -304,7 +321,8 @@ export function setSlide(state: GameState, active: boolean): GameState {
     ...state,
     runner: {
       ...state.runner,
-      isSliding: active,
+      isSliding: nextSliding,
+      slideTimerSec: nextSlideTimer,
       vy: nextVy,
     },
   };
@@ -423,9 +441,9 @@ function spawnWave(state: GameState): {
         id: nextId("fw"),
         kind: "firewall",
         x: spawnX,
-        y: state.groundY - 96,
+        y: state.groundY - 100,
         width: 52,
-        height: 62,
+        height: 60,
       },
       {
         id: nextId("c"),
@@ -510,7 +528,11 @@ function spawnWave(state: GameState): {
   };
 }
 
-function stepSingleChunk(state: GameState, dtSec: number): StepResult {
+function stepSingleChunk(
+  state: GameState,
+  dtSec: number,
+  slideHeld: boolean,
+): StepResult {
   const events: GameEvent[] = [];
 
   const elapsedSec = state.elapsedSec + dtSec;
@@ -540,8 +562,12 @@ function stepSingleChunk(state: GameState, dtSec: number): StepResult {
     nextJumpsUsed = 0;
   }
 
+  const nextSlideTimer = Math.max(0, state.runner.slideTimerSec - dtSec);
+  const nextIsSliding =
+    state.runner.isSliding && (slideHeld || nextSlideTimer > 0);
+
   const runnerCenterX = state.runner.x + state.runner.width / 2;
-  const activeHeight = state.runner.isSliding
+  const activeHeight = nextIsSliding
     ? state.runner.slidingHeight
     : state.runner.standingHeight;
   const runnerCenterY = nextY - activeHeight / 2;
@@ -551,6 +577,8 @@ function stepSingleChunk(state: GameState, dtSec: number): StepResult {
     y: nextY,
     vy: nextVy,
     jumpsUsed: nextJumpsUsed,
+    isSliding: nextIsSliding,
+    slideTimerSec: nextSlideTimer,
     runCycle:
       nextY >= state.groundY
         ? state.runner.runCycle + dtSec * (speed / 45)
@@ -846,10 +874,11 @@ export function stepGameState(
     current = setSlide(current, input.slide);
   }
 
+  const slideHeld = Boolean(!input.jump && input.slide);
   let remaining = Math.min(dtSec, 1.0);
   while (remaining > 1e-7 && current.phase === "playing") {
     const chunk = Math.min(remaining, MAX_SUBSTEP_SEC);
-    const step = stepSingleChunk(current, chunk);
+    const step = stepSingleChunk(current, chunk, slideHeld);
     current = step.state;
     if (step.events.length > 0) {
       events.push(...step.events);

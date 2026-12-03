@@ -572,7 +572,7 @@ export default function ArcadePage() {
           </div>
 
           {/* Desktop Control Strip */}
-          <div className="mt-3 hidden flex-wrap items-center justify-between gap-2 border-t border-[#2d1759]/80 pt-2.5 font-mono text-[11px] text-slate-400 sm:flex">
+          <div className="mt-3 hidden flex-wrap items-center justify-between gap-2 border-t border-[#2d1759]/80 pt-2.5 font-mono text-[11px] text-slate-400 md:flex">
             <span>
               CONTROLS: <strong className="text-[#22d3ee]">SPACE / ↑ / W</strong>{" "}
               JUMP &amp; DOUBLE JUMP ·{" "}

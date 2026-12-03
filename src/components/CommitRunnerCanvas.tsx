@@ -862,6 +862,9 @@ export function CommitRunnerCanvas({
         e.preventDefault();
         unlockAudio();
         slideKeyRef.current = true;
+        if (!e.repeat) {
+          slideSwipeTimerRef.current = Math.max(slideSwipeTimerRef.current, 0.1);
+        }
       }
     };
 
@@ -1187,12 +1190,14 @@ export function CommitRunnerCanvas({
       </div>
 
       {/* Dedicated Mobile / Touch Arcade Controls */}
-      <div className="grid grid-cols-2 gap-3 sm:hidden">
+      <div className="grid grid-cols-2 gap-3 md:hidden">
         <button
           type="button"
-          onPointerDown={() => {
+          onPointerDown={(e) => {
+            e.preventDefault();
             unlockAudio();
             slideButtonRef.current = true;
+            slideSwipeTimerRef.current = Math.max(slideSwipeTimerRef.current, 0.1);
           }}
           onPointerUp={() => {
             slideButtonRef.current = false;
