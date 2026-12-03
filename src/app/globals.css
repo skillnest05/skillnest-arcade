@@ -1,0 +1,30 @@
+@import "tailwindcss";
+
+:root {
+  --arcade-void: #090414;
+  --arcade-panel: #140928;
+  --arcade-violet: #a855f7;
+  --arcade-magenta: #ec4899;
+  --arcade-amber: #f59e0b;
+  --arcade-cyan: #22d3ee;
+  --arcade-emerald: #10b981;
+}
+
+@theme inline {
+  --color-arcade-void: var(--arcade-void);
+  --color-arcade-panel: var(--arcade-panel);
+  --color-arcade-violet: var(--arcade-violet);
+  --color-arcade-magenta: var(--arcade-magenta);
+  --color-arcade-amber: var(--arcade-amber);
+  --color-arcade-cyan: var(--arcade-cyan);
+  --color-arcade-emerald: var(--arcade-emerald);
+  --font-sans: var(--font-space-grotesk), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-jetbrains-mono), ui-monospace, SFMono-Regular, monospace;
+}
+
+body {
+  background-color: var(--arcade-void);
+  color: #f8fafc;
+  font-family: var(--font-sans);
+  min-height: 100vh;
+}
