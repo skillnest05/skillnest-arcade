@@ -318,27 +318,38 @@ describe("Arcade API routes", () => {
       });
     });
 
-    it("returns 502 when GitHub repository_dispatch fails", async () => {
+    it("returns 502 when GitHub repository_dispatch fails and releases runId for retry until 200", async () => {
       vi.stubEnv("GITHUB_DISPATCH_TOKEN", "ghp_mock_dispatch_token");
       const fetchMock = vi
         .fn()
-        .mockResolvedValue(new Response("Bad credentials", { status: 401 }));
+        .mockResolvedValueOnce(new Response("Bad Gateway", { status: 502 }))
+        .mockResolvedValueOnce(new Response(null, { status: 204 }));
       vi.stubGlobal("fetch", fetchMock);
 
       const run = createRunToken(TEST_SECRET, Date.now() - 12_000);
-      const response = await submitScore(
-        makeScoreRequest({
-          ...run,
-          score: 3200,
-          maxCombo: 7,
-          handle: "SkillNest_05",
-        }),
-      );
+      const payload = {
+        ...run,
+        score: 3200,
+        maxCombo: 7,
+        handle: "SkillNest_05",
+      };
 
-      expect(response.status).toBe(502);
-      const data = (await response.json()) as ScoreSubmitResponse;
-      expect(data.ok).toBe(false);
-      expect(data.dispatched).toBe(false);
+      const failedRes = await submitScore(makeScoreRequest(payload));
+      expect(failedRes.status).toBe(502);
+      const failedData = (await failedRes.json()) as ScoreSubmitResponse;
+      expect(failedData.ok).toBe(false);
+      expect(failedData.dispatched).toBe(false);
+
+      // Retrying with the same runId succeeds once upstream recovers
+      const retryRes = await submitScore(makeScoreRequest(payload));
+      expect(retryRes.status).toBe(200);
+      const retryData = (await retryRes.json()) as ScoreSubmitResponse;
+      expect(retryData.ok).toBe(true);
+      expect(retryData.dispatched).toBe(true);
+
+      // Replay after a 200 dispatch is still blocked with 409
+      const replayRes = await submitScore(makeScoreRequest(payload));
+      expect(replayRes.status).toBe(409);
     });
   });
 
@@ -382,8 +393,25 @@ describe("Arcade API routes", () => {
 
       expect(fetchMock).toHaveBeenCalledWith(
         "https://raw.githubusercontent.com/skillnest05/skillnest05/main/data/leaderboard.json",
-        expect.objectContaining({ next: { revalidate: 15 } }),
+        expect.objectContaining({
+          next: { revalidate: 15 },
+          signal: expect.any(AbortSignal),
+        }),
       );
+    });
+
+    it("falls back gracefully to the @skillnest05 benchmark on upstream 500 HTTP response", async () => {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn().mockResolvedValue(new Response("Upstream error", { status: 500 })),
+      );
+
+      const response = await getLeaderboard();
+      expect(response.status).toBe(200);
+      const data = (await response.json()) as LeaderboardResponse;
+      expect(data.source).toBe("fallback");
+      expect(data.entries[0]?.handle).toBe("skillnest05");
+      expect(data.entries[0]?.score).toBe(1500);
     });
 
     it("falls back gracefully to the @skillnest05 benchmark on HTTP or network errors", async () => {

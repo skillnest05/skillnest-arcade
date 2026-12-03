@@ -827,6 +827,9 @@ export function CommitRunnerCanvas({
   // Keyboard controls
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) {
+        return;
+      }
       if (isTextInputTarget(e.target)) {
         return;
       }

@@ -152,6 +152,13 @@ export function consumeRunId(runId: string): boolean {
 }
 
 /**
+ * Release a previously consumed runId (e.g. after a transient upstream dispatch failure).
+ */
+export function releaseRunId(runId: string): void {
+  getConsumedRunIdSet().delete(runId);
+}
+
+/**
  * Clear tracked runIds (intended for test isolation).
  */
 export function clearConsumedRunIds(): void {

@@ -11,6 +11,7 @@ import {
   MIN_RUN_DURATION_MS,
   MIN_SCORE,
   normalizeHandle,
+  releaseRunId,
   verifyRunToken,
 } from "@/lib/security";
 import type { ScoreSubmitResponse } from "@/lib/types";
@@ -152,6 +153,7 @@ export async function POST(request: Request) {
   });
 
   if (!dispatchResult.ok) {
+    releaseRunId(runId);
     return scoreError(
       502,
       dispatchResult.error ?? "Failed to dispatch score to GitHub.",

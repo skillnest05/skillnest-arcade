@@ -63,7 +63,10 @@ export async function GET() {
   const rawUrl = `https://raw.githubusercontent.com/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/main/data/leaderboard.json`;
 
   try {
-    const response = await fetch(rawUrl, { next: { revalidate: 15 } });
+    const response = await fetch(rawUrl, {
+      next: { revalidate: 15 },
+      signal: AbortSignal.timeout(5_000),
+    });
     if (!response.ok) {
       return NextResponse.json<LeaderboardResponse>(createFallbackResponse(), {
         status: 200,
