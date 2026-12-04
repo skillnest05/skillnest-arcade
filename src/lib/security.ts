@@ -8,20 +8,31 @@ export const MAX_SCORE = 500_000;
 export const MIN_COMBO = 1;
 export const MAX_COMBO = 50;
 export const MAX_TRACKED_RUN_IDS = 10_000;
+export const MIN_PRODUCTION_SECRET_LENGTH = 16;
+export const MAX_JSON_BODY_BYTES = 16_384;
+const MAX_RATE_LIMIT_KEYS = 10_000;
 
 const HANDLE_REGEX = /^[a-zA-Z0-9_-]{2,20}$/;
 const DEV_ONLY_FALLBACK_SECRET =
   "skillnest-arcade-dev-only-insecure-hmac-secret";
 
-const globalForReplay = globalThis as typeof globalThis & {
+const globalSecurityState = globalThis as typeof globalThis & {
   __skillnestConsumedRunIds?: Set<string>;
+  __skillnestRateLimits?: Map<string, number[]>;
 };
 
 function getConsumedRunIdSet(): Set<string> {
-  if (!globalForReplay.__skillnestConsumedRunIds) {
-    globalForReplay.__skillnestConsumedRunIds = new Set<string>();
+  if (!globalSecurityState.__skillnestConsumedRunIds) {
+    globalSecurityState.__skillnestConsumedRunIds = new Set<string>();
   }
-  return globalForReplay.__skillnestConsumedRunIds;
+  return globalSecurityState.__skillnestConsumedRunIds;
+}
+
+function getRateLimitMap(): Map<string, number[]> {
+  if (!globalSecurityState.__skillnestRateLimits) {
+    globalSecurityState.__skillnestRateLimits = new Map<string, number[]>();
+  }
+  return globalSecurityState.__skillnestRateLimits;
 }
 
 function signRunPayload(
@@ -36,12 +47,20 @@ function signRunPayload(
 }
 
 /**
- * Resolve the server-side HMAC secret, throwing in production when unset
- * and falling back to a dev/test-only secret outside production.
+ * Resolve the server-side HMAC secret, requiring >= 16 chars in production
+ * and using a dev/test fallback outside production.
  */
 export function getArcadeHmacSecret(): string {
   const configured = process.env.ARCADE_HMAC_SECRET?.trim();
   if (configured) {
+    if (
+      process.env.NODE_ENV === "production" &&
+      configured.length < MIN_PRODUCTION_SECRET_LENGTH
+    ) {
+      throw new Error(
+        `ARCADE_HMAC_SECRET must be at least ${MIN_PRODUCTION_SECRET_LENGTH} characters in production.`,
+      );
+    }
     return configured;
   }
   if (process.env.NODE_ENV === "production") {
@@ -131,6 +150,237 @@ export function normalizeHandle(raw: unknown): string | null {
     return null;
   }
   return stripped;
+}
+
+/**
+ * Extract a bounded client IP identifier for sliding-window rate limiting.
+ */
+export function getClientIp(request?: Request): string {
+  if (!request) {
+    return "local";
+  }
+  const realIp = request.headers.get("x-real-ip")?.trim();
+  if (realIp && realIp.length <= 64) {
+    return realIp;
+  }
+  const forwardedFor = request.headers.get("x-forwarded-for");
+  if (forwardedFor) {
+    const first = forwardedFor.split(",")[0]?.trim();
+    if (first && first.length <= 64) {
+      return first;
+    }
+  }
+  return "local";
+}
+
+/**
+ * Enforce same-origin browser requests when an Origin header is supplied.
+ */
+export function isSameOriginPost(request?: Request): boolean {
+  if (!request) {
+    return true;
+  }
+  const origin = request.headers.get("origin")?.trim();
+  if (!origin) {
+    return true;
+  }
+  let parsedOrigin: URL;
+  try {
+    parsedOrigin = new URL(origin);
+  } catch {
+    return false;
+  }
+  const forwardedHost = request.headers
+    .get("x-forwarded-host")
+    ?.split(",")[0]
+    ?.trim();
+  const hostHeader = forwardedHost || request.headers.get("host")?.trim();
+  if (hostHeader) {
+    return parsedOrigin.host.toLowerCase() === hostHeader.toLowerCase();
+  }
+  try {
+    const reqUrl = new URL(request.url);
+    return parsedOrigin.host.toLowerCase() === reqUrl.host.toLowerCase();
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Sliding-window per-key rate limiter backed by a bounded Map.
+ */
+export function checkRateLimit(
+  bucket: string,
+  key: string,
+  limit: number,
+  windowMs: number,
+  nowMs: number = Date.now(),
+): { allowed: boolean; retryAfterSec: number } {
+  const store = getRateLimitMap();
+  const compositeKey = `${bucket}:${key}`;
+  const cutoff = nowMs - windowMs;
+  const recent = (store.get(compositeKey) ?? []).filter((ts) => ts >= cutoff);
+
+  if (recent.length >= limit) {
+    const oldest = recent[0] ?? nowMs;
+    const retryAfterSec = Math.max(
+      1,
+      Math.ceil((oldest + windowMs - nowMs) / 1000),
+    );
+    store.set(compositeKey, recent);
+    return { allowed: false, retryAfterSec };
+  }
+
+  if (!store.has(compositeKey) && store.size >= MAX_RATE_LIMIT_KEYS) {
+    const oldestKey = store.keys().next().value;
+    if (oldestKey !== undefined) {
+      store.delete(oldestKey);
+    }
+  }
+
+  recent.push(nowMs);
+  store.set(compositeKey, recent);
+  return { allowed: true, retryAfterSec: 0 };
+}
+
+/**
+ * Clear rate-limit buckets (intended for test isolation).
+ */
+export function clearRateLimits(): void {
+  getRateLimitMap().clear();
+}
+
+/**
+ * Parse a JSON object request body with strict content-type and byte-size limits.
+ */
+export async function readBoundedJsonBody(
+  request: Request,
+  maxBytes: number = MAX_JSON_BODY_BYTES,
+): Promise<
+  | { ok: true; data: Record<string, unknown> }
+  | { ok: false; status: number; error: string }
+> {
+  const contentType = request.headers.get("content-type")?.trim().toLowerCase();
+  if (contentType !== undefined && !contentType.includes("application/json")) {
+    return {
+      ok: false,
+      status: 415,
+      error: "Content-Type must be application/json.",
+    };
+  }
+
+  const rawLength = request.headers.get("content-length");
+  if (rawLength !== null) {
+    const declared = Number(rawLength);
+    if (Number.isFinite(declared) && declared > maxBytes) {
+      return {
+        ok: false,
+        status: 413,
+        error: "Request payload exceeds size limit.",
+      };
+    }
+  }
+
+  let rawText: string;
+  try {
+    rawText = await request.text();
+  } catch {
+    return {
+      ok: false,
+      status: 400,
+      error: "Unable to read request body.",
+    };
+  }
+
+  if (Buffer.byteLength(rawText, "utf8") > maxBytes) {
+    return {
+      ok: false,
+      status: 413,
+      error: "Request payload exceeds size limit.",
+    };
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawText);
+  } catch {
+    return {
+      ok: false,
+      status: 400,
+      error: "Malformed JSON request body.",
+    };
+  }
+
+  if (
+    !parsed ||
+    typeof parsed !== "object" ||
+    Array.isArray(parsed) ||
+    Object.getPrototypeOf(parsed) !== Object.prototype
+  ) {
+    return {
+      ok: false,
+      status: 400,
+      error: "Request body must be a JSON object.",
+    };
+  }
+
+  return { ok: true, data: parsed as Record<string, unknown> };
+}
+
+/**
+ * Validate optional client telemetry stats against server-measured run bounds.
+ */
+export function validateOptionalStats(
+  rawStats: unknown,
+  serverElapsedMs: number,
+): { ok: true } | { ok: false; error: string } {
+  if (rawStats === undefined) {
+    return { ok: true };
+  }
+  if (
+    !rawStats ||
+    typeof rawStats !== "object" ||
+    Array.isArray(rawStats) ||
+    Object.getPrototypeOf(rawStats) !== Object.prototype
+  ) {
+    return { ok: false, error: "Invalid run stats object." };
+  }
+
+  const stats = rawStats as Record<string, unknown>;
+  const { commitsCollected, jumps, durationMs } = stats;
+
+  if (
+    typeof commitsCollected !== "number" ||
+    !Number.isInteger(commitsCollected) ||
+    commitsCollected < 0 ||
+    commitsCollected > 10_000
+  ) {
+    return { ok: false, error: "Invalid commitsCollected count." };
+  }
+
+  if (
+    typeof jumps !== "number" ||
+    !Number.isInteger(jumps) ||
+    jumps < 0 ||
+    jumps > 20_000
+  ) {
+    return { ok: false, error: "Invalid jumps count." };
+  }
+
+  const maxStatsDuration = Math.min(
+    MAX_RUN_DURATION_MS,
+    Math.max(0, serverElapsedMs) + 5_000,
+  );
+  if (
+    typeof durationMs !== "number" ||
+    !Number.isInteger(durationMs) ||
+    durationMs < 0 ||
+    durationMs > maxStatsDuration
+  ) {
+    return { ok: false, error: "Invalid durationMs value." };
+  }
+
+  return { ok: true };
 }
 
 /**

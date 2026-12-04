@@ -15,9 +15,6 @@ tsconfig.tsbuildinfo
 # Testing & coverage
 coverage/
 
-# Agent planning workspace
-.superpowers/
-
 # OS & logs
 .DS_Store
 *.log

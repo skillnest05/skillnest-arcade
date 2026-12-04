@@ -13,18 +13,35 @@ export interface DispatchScoreResult {
   error?: string;
 }
 
+const GITHUB_SEGMENT_REGEX = /^[a-zA-Z0-9._-]{1,100}$/;
+
+function parseSafeGitHubSegment(
+  value: string | undefined,
+  fallback: string,
+): string {
+  const trimmed = value?.trim();
+  if (!trimmed) {
+    return fallback;
+  }
+  if (!GITHUB_SEGMENT_REGEX.test(trimmed)) {
+    throw new Error("Invalid GitHub repository configuration.");
+  }
+  return trimmed;
+}
+
 /**
- * Resolve the target GitHub owner/repository from environment variables.
+ * Resolve and validate the target GitHub owner/repository from environment variables.
  */
 export function getGitHubRepoTarget(): { owner: string; repo: string } {
-  const owner = process.env.GITHUB_REPO_OWNER?.trim() || "skillnest05";
-  const repo = process.env.GITHUB_REPO_NAME?.trim() || "skillnest05";
-  return { owner, repo };
+  return {
+    owner: parseSafeGitHubSegment(process.env.GITHUB_REPO_OWNER, "skillnest05"),
+    repo: parseSafeGitHubSegment(process.env.GITHUB_REPO_NAME, "skillnest05"),
+  };
 }
 
 /**
  * Dispatch a verified score submission to GitHub Actions via repository_dispatch,
- * or return a clean simulated success payload when GITHUB_DISPATCH_TOKEN is unset.
+ * or return a preview-mode result when dispatch credentials are unset.
  */
 export async function dispatchScoreToGitHub(
   input: DispatchScoreInput,
@@ -35,12 +52,23 @@ export async function dispatchScoreToGitHub(
       ok: true,
       simulated: true,
       dispatched: false,
-      message:
-        "GITHUB_DISPATCH_TOKEN not configured; score verified locally in simulation mode.",
+      message: "Score verified in local preview mode (GitHub sync disabled).",
     };
   }
 
-  const { owner, repo } = getGitHubRepoTarget();
+  let owner: string;
+  let repo: string;
+  try {
+    ({ owner, repo } = getGitHubRepoTarget());
+  } catch {
+    return {
+      ok: false,
+      simulated: false,
+      dispatched: false,
+      error: "Repository sync configuration is invalid.",
+    };
+  }
+
   const url = `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/dispatches`;
   const submittedAt = input.submittedAt ?? new Date().toISOString();
 
@@ -71,7 +99,7 @@ export async function dispatchScoreToGitHub(
         ok: false,
         simulated: false,
         dispatched: false,
-        error: `GitHub dispatch failed with HTTP ${response.status}.`,
+        error: "Unable to sync score to GitHub right now.",
       };
     }
 
@@ -86,7 +114,7 @@ export async function dispatchScoreToGitHub(
       ok: false,
       simulated: false,
       dispatched: false,
-      error: "Failed to reach GitHub repository_dispatch API.",
+      error: "Unable to reach GitHub leaderboard sync service.",
     };
   }
 }

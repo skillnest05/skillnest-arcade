@@ -1,12 +1,16 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  checkRateLimit,
   clearConsumedRunIds,
+  clearRateLimits,
   consumeRunId,
   createRunToken,
   getArcadeHmacSecret,
+  isSameOriginPost,
   MAX_TRACKED_RUN_IDS,
   maxTheoreticalScore,
   normalizeHandle,
+  validateOptionalStats,
   verifyRunToken,
 } from "@/lib/security";
 
@@ -14,6 +18,7 @@ describe("security utilities", () => {
   afterEach(() => {
     vi.unstubAllEnvs();
     clearConsumedRunIds();
+    clearRateLimits();
   });
 
   describe("createRunToken and verifyRunToken", () => {
@@ -116,10 +121,61 @@ describe("security utilities", () => {
       expect(getArcadeHmacSecret()).toBe("prod-secret-value");
     });
 
-    it("throws in production when ARCADE_HMAC_SECRET is unset", () => {
+    it("throws in production when ARCADE_HMAC_SECRET is unset or too short", () => {
       vi.stubEnv("NODE_ENV", "production");
       vi.stubEnv("ARCADE_HMAC_SECRET", "");
       expect(() => getArcadeHmacSecret()).toThrow(/ARCADE_HMAC_SECRET/);
+      vi.stubEnv("ARCADE_HMAC_SECRET", "short-key");
+      expect(() => getArcadeHmacSecret()).toThrow(/16 characters/);
+    });
+  });
+
+  describe("rate limit, origin, and stats validators", () => {
+    it("enforces same-origin on browser Origin headers and enforces sliding-window limits", () => {
+      const sameOriginReq = new Request("https://skillnest-arcade.vercel.app/api/score", {
+        method: "POST",
+        headers: {
+          host: "skillnest-arcade.vercel.app",
+          origin: "https://skillnest-arcade.vercel.app",
+        },
+      });
+      const crossOriginReq = new Request("https://skillnest-arcade.vercel.app/api/score", {
+        method: "POST",
+        headers: {
+          host: "skillnest-arcade.vercel.app",
+          origin: "https://evil.example",
+        },
+      });
+      expect(isSameOriginPost(sameOriginReq)).toBe(true);
+      expect(isSameOriginPost(crossOriginReq)).toBe(false);
+
+      expect(checkRateLimit("test", "1.2.3.4", 2, 60_000, 1_000).allowed).toBe(true);
+      expect(checkRateLimit("test", "1.2.3.4", 2, 60_000, 2_000).allowed).toBe(true);
+      const blocked = checkRateLimit("test", "1.2.3.4", 2, 60_000, 3_000);
+      expect(blocked.allowed).toBe(false);
+      expect(blocked.retryAfterSec).toBeGreaterThan(0);
+    });
+
+    it("rejects tampered or negative optional run stats", () => {
+      expect(validateOptionalStats(undefined, 10_000)).toEqual({ ok: true });
+      expect(
+        validateOptionalStats(
+          { commitsCollected: 5, jumps: 4, durationMs: 10_000 },
+          10_000,
+        ),
+      ).toEqual({ ok: true });
+      expect(
+        validateOptionalStats(
+          { commitsCollected: -1, jumps: 4, durationMs: 10_000 },
+          10_000,
+        ).ok,
+      ).toBe(false);
+      expect(
+        validateOptionalStats(
+          { commitsCollected: 5, jumps: 4, durationMs: 50_000 },
+          10_000,
+        ).ok,
+      ).toBe(false);
     });
   });
 

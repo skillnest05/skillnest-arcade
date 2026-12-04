@@ -1,8 +1,18 @@
 import { NextResponse } from "next/server";
 import { getGitHubRepoTarget } from "@/lib/github-dispatch";
+import {
+  MAX_COMBO,
+  MAX_SCORE,
+  MIN_COMBO,
+  MIN_SCORE,
+  normalizeHandle,
+} from "@/lib/security";
 import type { LeaderboardEntry, LeaderboardResponse } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
+
+const MAX_UPSTREAM_BYTES = 262_144;
+const MAX_LEADERBOARD_ENTRIES = 10;
 
 const FALLBACK_LEADERBOARD: LeaderboardResponse = {
   updatedAt: "2026-12-03T00:00:00Z",
@@ -31,19 +41,27 @@ function parseLeaderboardEntry(raw: unknown): LeaderboardEntry | null {
     return null;
   }
   const candidate = raw as Record<string, unknown>;
+  const safeHandle = normalizeHandle(candidate.handle);
   if (
-    typeof candidate.handle !== "string" ||
+    !safeHandle ||
     typeof candidate.score !== "number" ||
-    !Number.isFinite(candidate.score) ||
+    !Number.isInteger(candidate.score) ||
+    candidate.score < MIN_SCORE ||
+    candidate.score > MAX_SCORE ||
     typeof candidate.maxCombo !== "number" ||
-    !Number.isFinite(candidate.maxCombo) ||
-    typeof candidate.achievedAt !== "string"
+    !Number.isInteger(candidate.maxCombo) ||
+    candidate.maxCombo < MIN_COMBO ||
+    candidate.maxCombo > MAX_COMBO ||
+    typeof candidate.achievedAt !== "string" ||
+    candidate.achievedAt.length === 0 ||
+    candidate.achievedAt.length > 64 ||
+    Number.isNaN(Date.parse(candidate.achievedAt))
   ) {
     return null;
   }
 
   const entry: LeaderboardEntry = {
-    handle: candidate.handle,
+    handle: safeHandle,
     score: candidate.score,
     maxCombo: candidate.maxCombo,
     achievedAt: candidate.achievedAt,
@@ -55,11 +73,21 @@ function parseLeaderboardEntry(raw: unknown): LeaderboardEntry | null {
 }
 
 /**
- * Fetch the public leaderboard JSON from GitHub raw content with a 15s revalidate cache,
- * gracefully falling back to the @skillnest05 creator benchmark on any error.
+ * Fetch and validate the public leaderboard JSON from GitHub raw content,
+ * falling back to the @skillnest05 benchmark on upstream or schema errors.
  */
 export async function GET() {
-  const { owner, repo } = getGitHubRepoTarget();
+  let owner: string;
+  let repo: string;
+  try {
+    ({ owner, repo } = getGitHubRepoTarget());
+  } catch {
+    return NextResponse.json<LeaderboardResponse>(createFallbackResponse(), {
+      status: 200,
+      headers: { "Cache-Control": "no-store, max-age=0" },
+    });
+  }
+
   const rawUrl = `https://raw.githubusercontent.com/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/main/data/leaderboard.json`;
 
   try {
@@ -70,33 +98,55 @@ export async function GET() {
     if (!response.ok) {
       return NextResponse.json<LeaderboardResponse>(createFallbackResponse(), {
         status: 200,
+        headers: { "Cache-Control": "no-store, max-age=0" },
       });
     }
 
-    const payload: unknown = await response.json();
+    const declaredSize = Number(response.headers.get("content-length") ?? "0");
+    if (Number.isFinite(declaredSize) && declaredSize > MAX_UPSTREAM_BYTES) {
+      return NextResponse.json<LeaderboardResponse>(createFallbackResponse(), {
+        status: 200,
+        headers: { "Cache-Control": "no-store, max-age=0" },
+      });
+    }
+
+    const rawText = await response.text();
+    if (Buffer.byteLength(rawText, "utf8") > MAX_UPSTREAM_BYTES) {
+      return NextResponse.json<LeaderboardResponse>(createFallbackResponse(), {
+        status: 200,
+        headers: { "Cache-Control": "no-store, max-age=0" },
+      });
+    }
+
+    const payload: unknown = JSON.parse(rawText);
     if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
       return NextResponse.json<LeaderboardResponse>(createFallbackResponse(), {
         status: 200,
+        headers: { "Cache-Control": "no-store, max-age=0" },
       });
     }
 
     const record = payload as Record<string, unknown>;
     if (
       typeof record.updatedAt !== "string" ||
+      record.updatedAt.length > 64 ||
       !Array.isArray(record.entries)
     ) {
       return NextResponse.json<LeaderboardResponse>(createFallbackResponse(), {
         status: 200,
+        headers: { "Cache-Control": "no-store, max-age=0" },
       });
     }
 
     const parsedEntries = record.entries
+      .slice(0, MAX_LEADERBOARD_ENTRIES)
       .map(parseLeaderboardEntry)
       .filter((entry): entry is LeaderboardEntry => entry !== null);
 
     if (record.entries.length > 0 && parsedEntries.length === 0) {
       return NextResponse.json<LeaderboardResponse>(createFallbackResponse(), {
         status: 200,
+        headers: { "Cache-Control": "no-store, max-age=0" },
       });
     }
 
@@ -111,6 +161,7 @@ export async function GET() {
   } catch {
     return NextResponse.json<LeaderboardResponse>(createFallbackResponse(), {
       status: 200,
+      headers: { "Cache-Control": "no-store, max-age=0" },
     });
   }
 }

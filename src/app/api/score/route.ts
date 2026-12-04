@@ -1,8 +1,11 @@
 import { NextResponse } from "next/server";
 import { dispatchScoreToGitHub } from "@/lib/github-dispatch";
 import {
+  checkRateLimit,
   consumeRunId,
   getArcadeHmacSecret,
+  getClientIp,
+  isSameOriginPost,
   MAX_COMBO,
   MAX_RUN_DURATION_MS,
   MAX_SCORE,
@@ -11,17 +14,24 @@ import {
   MIN_RUN_DURATION_MS,
   MIN_SCORE,
   normalizeHandle,
+  readBoundedJsonBody,
   releaseRunId,
+  validateOptionalStats,
   verifyRunToken,
 } from "@/lib/security";
 import type { ScoreSubmitResponse } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
+const NO_STORE_HEADERS = { "Cache-Control": "no-store, max-age=0" };
+const SCORE_RATE_LIMIT = 15;
+const SCORE_RATE_WINDOW_MS = 60_000;
+
 function scoreError(
   status: number,
   error: string,
   extra?: Partial<ScoreSubmitResponse>,
+  extraHeaders?: Record<string, string>,
 ) {
   return NextResponse.json<ScoreSubmitResponse>(
     {
@@ -30,45 +40,49 @@ function scoreError(
       error,
       ...extra,
     },
-    { status },
+    { status, headers: { ...NO_STORE_HEADERS, ...extraHeaders } },
   );
 }
 
 /**
- * Validate run token authenticity, server elapsed time, score plausibility,
- * player handle, and replay status before dispatching the score to GitHub.
+ * Validate origin, rate limits, request payload bounds, HMAC signature,
+ * elapsed-time score ceiling, player handle, and replay status before dispatching.
  */
 export async function POST(request: Request) {
-  // 1. Parse JSON cleanly
-  let parsedBody: unknown;
-  try {
-    parsedBody = await request.json();
-  } catch {
-    return scoreError(400, "Malformed JSON request body.");
+  if (!isSameOriginPost(request)) {
+    return scoreError(403, "Cross-origin requests are not allowed.");
   }
 
-  if (
-    !parsedBody ||
-    typeof parsedBody !== "object" ||
-    Array.isArray(parsedBody)
-  ) {
-    return scoreError(400, "Request body must be a JSON object.");
+  const clientIp = getClientIp(request);
+  const rate = checkRateLimit(
+    "score_submit",
+    clientIp,
+    SCORE_RATE_LIMIT,
+    SCORE_RATE_WINDOW_MS,
+  );
+  if (!rate.allowed) {
+    return scoreError(
+      429,
+      "Too many score submissions. Please wait a moment.",
+      undefined,
+      { "Retry-After": String(rate.retryAfterSec) },
+    );
   }
 
-  const body = parsedBody as Record<string, unknown>;
+  const parsed = await readBoundedJsonBody(request);
+  if (!parsed.ok) {
+    return scoreError(parsed.status, parsed.error);
+  }
+  const body = parsed.data;
 
-  // 2. Verify runId, startedAt, and token via HMAC
   let secret: string;
   try {
     secret = getArcadeHmacSecret();
   } catch {
-    return scoreError(500, "Arcade run signing secret is not configured.");
+    return scoreError(500, "Run verification service is unavailable.");
   }
 
-  const runId = body.runId;
-  const startedAt = body.startedAt;
-  const token = body.token;
-
+  const { runId, startedAt, token } = body;
   if (
     typeof runId !== "string" ||
     typeof startedAt !== "number" ||
@@ -78,7 +92,6 @@ export async function POST(request: Request) {
     return scoreError(401, "Invalid or tampered run token.");
   }
 
-  // 3. Check server elapsed time bounds
   const nowMs = Date.now();
   const serverElapsedMs = nowMs - startedAt;
   if (serverElapsedMs < MIN_RUN_DURATION_MS) {
@@ -94,10 +107,7 @@ export async function POST(request: Request) {
     );
   }
 
-  // 4. Validate integer score, combo bounds, and theoretical score ceiling
-  const score = body.score;
-  const maxCombo = body.maxCombo;
-
+  const { score, maxCombo } = body;
   if (
     typeof score !== "number" ||
     !Number.isInteger(score) ||
@@ -130,7 +140,11 @@ export async function POST(request: Request) {
     );
   }
 
-  // 5. Validate and normalize player handle before consuming runId
+  const statsCheck = validateOptionalStats(body.stats, serverElapsedMs);
+  if (!statsCheck.ok) {
+    return scoreError(400, statsCheck.error);
+  }
+
   const handle = normalizeHandle(body.handle);
   if (!handle) {
     return scoreError(
@@ -139,12 +153,10 @@ export async function POST(request: Request) {
     );
   }
 
-  // 6. Check and consume runId only after all input/plausibility validations pass
   if (!consumeRunId(runId)) {
     return scoreError(409, "This run has already been submitted.");
   }
 
-  // 7. Dispatch to GitHub Actions (or simulate when GITHUB_DISPATCH_TOKEN is unset)
   const dispatchResult = await dispatchScoreToGitHub({
     handle,
     score,
@@ -156,7 +168,7 @@ export async function POST(request: Request) {
     releaseRunId(runId);
     return scoreError(
       502,
-      dispatchResult.error ?? "Failed to dispatch score to GitHub.",
+      dispatchResult.error ?? "Unable to sync score to GitHub right now.",
       {
         simulated: false,
         handle,
@@ -174,6 +186,6 @@ export async function POST(request: Request) {
       score,
       message: dispatchResult.message,
     },
-    { status: 200 },
+    { status: 200, headers: NO_STORE_HEADERS },
   );
 }

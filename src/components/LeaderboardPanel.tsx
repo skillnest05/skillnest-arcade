@@ -39,7 +39,7 @@ export function LeaderboardPanel({
             <a
               href="https://github.com/skillnest05"
               target="_blank"
-              rel="noreferrer"
+              rel="noopener noreferrer"
               className="font-mono text-[var(--ink-primary)] underline decoration-[var(--border-strong)] underline-offset-4 transition hover:text-[var(--accent-signal)] hover:decoration-[var(--accent-signal)]"
             >
               github.com/skillnest05

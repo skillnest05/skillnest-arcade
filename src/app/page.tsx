@@ -125,8 +125,8 @@ export default function ArcadePage() {
     setMuted(isSoundMuted());
     try {
       const savedHandle = window.localStorage.getItem(HANDLE_STORAGE_KEY);
-      if (savedHandle) {
-        setHandleInput(savedHandle);
+      if (savedHandle && parseClientHandle(savedHandle)) {
+        setHandleInput(savedHandle.trim());
       }
     } catch {
       // Ignore storage access errors.
@@ -466,10 +466,10 @@ export default function ArcadePage() {
               >
                 {submitResult.simulated ? (
                   <span>
-                    <strong>Simulated:</strong> Verified{" "}
+                    <strong>Preview:</strong> Verified{" "}
                     {submitResult.score?.toLocaleString()} pts for @
                     {submitResult.handle} (
-                    {submitResult.message ?? "GITHUB_DISPATCH_TOKEN not set"}).
+                    {submitResult.message ?? "GitHub sync disabled in local preview"}).
                   </span>
                 ) : (
                   <span>
@@ -515,7 +515,7 @@ export default function ArcadePage() {
               <a
                 href="https://github.com/skillnest05"
                 target="_blank"
-                rel="noreferrer"
+                rel="noopener noreferrer"
                 className="hidden rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-0.5 font-mono text-[10px] text-[var(--ink-secondary)] transition hover:border-[var(--border-strong)] hover:text-[var(--ink-primary)] sm:inline-block"
               >
                 @skillnest05
@@ -872,7 +872,7 @@ export default function ArcadePage() {
             <a
               href="https://skillnest-beige.vercel.app"
               target="_blank"
-              rel="noreferrer"
+              rel="noopener noreferrer"
               className="transition hover:text-[var(--ink-primary)]"
             >
               Portfolio ↗

@@ -4,6 +4,7 @@ import { POST as startRun } from "@/app/api/run/start/route";
 import { POST as submitScore } from "@/app/api/score/route";
 import {
   clearConsumedRunIds,
+  clearRateLimits,
   createRunToken,
   maxTheoreticalScore,
   verifyRunToken,
@@ -34,6 +35,7 @@ describe("Arcade API routes", () => {
     vi.stubEnv("GITHUB_REPO_OWNER", "skillnest05");
     vi.stubEnv("GITHUB_REPO_NAME", "skillnest05");
     clearConsumedRunIds();
+    clearRateLimits();
   });
 
   afterEach(() => {
@@ -42,6 +44,7 @@ describe("Arcade API routes", () => {
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
     clearConsumedRunIds();
+    clearRateLimits();
   });
 
   describe("POST /api/run/start", () => {
@@ -350,6 +353,57 @@ describe("Arcade API routes", () => {
       // Replay after a 200 dispatch is still blocked with 409
       const replayRes = await submitScore(makeScoreRequest(payload));
       expect(replayRes.status).toBe(409);
+    });
+    it("rejects cross-origin POST, unsupported media type, oversized payloads, invalid stats, and bursts", async () => {
+      const crossOriginRes = await submitScore(
+        new Request("http://localhost:3000/api/score", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            host: "localhost:3000",
+            origin: "https://attacker.example",
+          },
+          body: JSON.stringify({}),
+        }),
+      );
+      expect(crossOriginRes.status).toBe(403);
+
+      const wrongTypeRes = await submitScore(
+        new Request("http://localhost:3000/api/score", {
+          method: "POST",
+          headers: { "Content-Type": "text/plain" },
+          body: "{}",
+        }),
+      );
+      expect(wrongTypeRes.status).toBe(415);
+
+      const oversizedRes = await submitScore(
+        new Request("http://localhost:3000/api/score", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ pad: "x".repeat(20_000) }),
+        }),
+      );
+      expect(oversizedRes.status).toBe(413);
+
+      const run = createRunToken(TEST_SECRET, Date.now() - 8000);
+      const badStatsRes = await submitScore(
+        makeScoreRequest({
+          ...run,
+          score: 1200,
+          maxCombo: 3,
+          handle: "@SkillNest_05",
+          stats: { commitsCollected: 1, jumps: 2, durationMs: 99_999 },
+        }),
+      );
+      expect(badStatsRes.status).toBe(400);
+
+      for (let i = 0; i < 12; i += 1) {
+        await submitScore(makeScoreRequest({}));
+      }
+      const rateLimitedRes = await submitScore(makeScoreRequest({}));
+      expect(rateLimitedRes.status).toBe(429);
+      expect(rateLimitedRes.headers.get("Retry-After")).toBeTruthy();
     });
   });
 
