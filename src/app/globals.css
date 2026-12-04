@@ -1,30 +1,46 @@
 @import "tailwindcss";
 
 :root {
-  --arcade-void: #090414;
-  --arcade-panel: #140928;
-  --arcade-violet: #a855f7;
-  --arcade-magenta: #ec4899;
-  --arcade-amber: #f59e0b;
-  --arcade-cyan: #22d3ee;
-  --arcade-emerald: #10b981;
+  --bg-canvas: #0a0c0f;
+  --bg-surface: #111419;
+  --bg-elevated: #171b22;
+  --bg-well: #07080a;
+  --border-subtle: #20252e;
+  --border-strong: #323946;
+  --ink-primary: #f0f3f6;
+  --ink-secondary: #8b949e;
+  --ink-muted: #656d76;
+  --accent-signal: #ff5500;
+  --accent-commit: #2ea043;
+  --accent-commit-bright: #39d353;
+  --accent-amber: #e5a00d;
+  --accent-ice: #58a6ff;
+  --accent-danger: #f85149;
 }
 
 @theme inline {
-  --color-arcade-void: var(--arcade-void);
-  --color-arcade-panel: var(--arcade-panel);
-  --color-arcade-violet: var(--arcade-violet);
-  --color-arcade-magenta: var(--arcade-magenta);
-  --color-arcade-amber: var(--arcade-amber);
-  --color-arcade-cyan: var(--arcade-cyan);
-  --color-arcade-emerald: var(--arcade-emerald);
-  --font-sans: var(--font-space-grotesk), ui-sans-serif, system-ui, sans-serif;
-  --font-mono: var(--font-jetbrains-mono), ui-monospace, SFMono-Regular, monospace;
+  --font-display: var(--font-display), ui-sans-serif, system-ui, sans-serif;
+  --font-sans: var(--font-sans), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-mono), ui-monospace, SFMono-Regular, monospace;
 }
 
 body {
-  background-color: var(--arcade-void);
-  color: #f8fafc;
+  background-color: var(--bg-canvas);
+  color: var(--ink-primary);
   font-family: var(--font-sans);
-  min-height: 100vh;
+  min-height: 100dvh;
+}
+
+/* Subtle architectural graph paper surface without neon noise */
+.bg-telemetry-grid {
+  background-image: radial-gradient(rgba(139, 148, 158, 0.14) 1px, transparent 1px);
+  background-size: 24px 24px;
+}
+
+/* Prevent accidental iOS callouts or text selection during fast thumb holds */
+.touch-pad {
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
 }

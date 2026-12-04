@@ -40,6 +40,33 @@ const INITIAL_HUD: HudSnapshot = {
   commitsCollected: 0,
 };
 
+const MODULES = [
+  {
+    name: "EssayAI",
+    effect: "2× Score Multiplier",
+    duration: "8.0s",
+    color: "bg-[var(--accent-ice)]",
+  },
+  {
+    name: "NexusDesk",
+    effect: "Single-Hit Shield",
+    duration: "1 charge",
+    color: "bg-[var(--accent-amber)]",
+  },
+  {
+    name: "APIx",
+    effect: "Turbo Smash + Speed",
+    duration: "5.0s",
+    color: "bg-[var(--accent-commit-bright)]",
+  },
+  {
+    name: "MahaSetu",
+    effect: "Commit Magnet Aura",
+    duration: "7.0s",
+    color: "bg-[var(--accent-signal)]",
+  },
+] as const;
+
 export default function ArcadePage() {
   const [cabinetStatus, setCabinetStatus] = useState<
     "ready" | "playing" | "gameover"
@@ -48,6 +75,7 @@ export default function ArcadePage() {
   const [hud, setHud] = useState<HudSnapshot>(INITIAL_HUD);
   const [summary, setSummary] = useState<GameOverSummary | null>(null);
   const [muted, setMuted] = useState<boolean>(false);
+  const [focusMode, setFocusMode] = useState<boolean>(false);
 
   const [entries, setEntries] = useState<LeaderboardEntry[]>([]);
   const [leaderboardSource, setLeaderboardSource] = useState<
@@ -106,6 +134,16 @@ export default function ArcadePage() {
     void fetchLeaderboard();
   }, [fetchLeaderboard]);
 
+  // Lock background page scroll while Focus Mode is active
+  useEffect(() => {
+    if (!focusMode) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [focusMode]);
+
   const requestRunToken = useCallback((): Promise<RunStartResponse | null> => {
     const promise = fetch("/api/run/start", { method: "POST" })
       .then(async (res) => {
@@ -146,35 +184,47 @@ export default function ArcadePage() {
     setMuted(nextMuted);
   };
 
-  // Keyboard shortcut for Play Again (Space or R) only when NOT typing inside input
+  // Global keyboard shortcuts: F toggles focus mode, Esc exits focus mode, Space/R retries on gameover
   useEffect(() => {
-    if (cabinetStatus !== "gameover") {
-      return;
-    }
-
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.repeat || e.metaKey || e.ctrlKey || e.altKey) {
+      if (e.metaKey || e.ctrlKey || e.altKey) {
         return;
       }
       const target = e.target as HTMLElement | null;
-      if (target) {
-        const tag = target.tagName;
+      const inInput =
+        target !== null &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable);
+      if (inInput) {
+        return;
+      }
+
+      if (e.key === "Escape" && focusMode) {
+        e.preventDefault();
+        setFocusMode(false);
+        return;
+      }
+
+      if (!e.repeat && (e.key === "f" || e.key === "F")) {
+        e.preventDefault();
+        setFocusMode((prev) => !prev);
+        return;
+      }
+
+      if (cabinetStatus === "gameover" && !e.repeat) {
         if (
-          tag === "INPUT" ||
-          tag === "TEXTAREA" ||
-          tag === "SELECT" ||
-          target.isContentEditable
+          e.code === "Space" &&
+          target &&
+          (target.tagName === "BUTTON" || target.tagName === "A")
         ) {
           return;
         }
-        if (e.code === "Space" && (tag === "BUTTON" || tag === "A")) {
-          return;
+        if (e.key === "r" || e.key === "R" || e.code === "Space") {
+          e.preventDefault();
+          handleStartRun();
         }
-      }
-
-      if (e.key === "r" || e.key === "R" || e.code === "Space") {
-        e.preventDefault();
-        handleStartRun();
       }
     };
 
@@ -182,7 +232,7 @@ export default function ArcadePage() {
     return () => {
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, [cabinetStatus, handleStartRun]);
+  }, [cabinetStatus, focusMode, handleStartRun]);
 
   const normalizedHandle = useMemo(
     () => parseClientHandle(handleInput),
@@ -256,7 +306,8 @@ export default function ArcadePage() {
       if (!response.ok || !result.ok) {
         setSubmitStatus("error");
         setSubmitError(
-          result.error ?? `Score submission rejected (HTTP ${response.status}).`,
+          result.error ??
+            `Score submission rejected (HTTP ${response.status}).`,
         );
         return;
       }
@@ -273,340 +324,548 @@ export default function ArcadePage() {
 
   const topTarget = entries[0];
 
-  return (
-    <div className="min-h-screen bg-[#090414] text-slate-100">
-      {/* Ambient Cyber-Arcade Backdrop Glow */}
+  const gameOverPanel =
+    cabinetStatus === "gameover" && summary ? (
       <div
-        aria-hidden="true"
-        className="pointer-events-none fixed inset-0 overflow-hidden"
+        className={
+          focusMode
+            ? "absolute inset-0 z-20 flex items-start justify-center overflow-y-auto overscroll-contain bg-[#07080a]/92 p-4 backdrop-blur-xs sm:items-center"
+            : "border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 md:absolute md:inset-0 md:z-20 md:flex md:items-center md:justify-center md:overflow-y-auto md:border-t-0 md:bg-[#07080a]/88 md:p-5 md:backdrop-blur-xs"
+        }
       >
-        <div className="absolute -top-40 left-1/2 h-96 w-[760px] -translate-x-1/2 rounded-full bg-[#a855f7]/15 blur-3xl" />
-        <div className="absolute bottom-0 right-0 h-80 w-96 rounded-full bg-[#ec4899]/10 blur-3xl" />
-      </div>
-
-      <main className="relative mx-auto flex max-w-6xl flex-col gap-5 px-4 py-5 sm:px-6 sm:py-7">
-        {/* Top Arcade Marquee & HUD */}
-        <header className="rounded-2xl border border-[#2d1759] bg-[#140928]/95 p-3.5 shadow-[0_0_24px_rgba(168,85,247,0.16)] sm:p-4">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-3">
-              <span className="inline-flex h-3 w-3 rounded-full bg-[#10b981] shadow-[0_0_10px_#10b981]" />
-              <div>
-                <p className="font-mono text-[11px] font-bold tracking-widest text-[#22d3ee]">
-                  SKILLNEST ARCADE // CABINET 01
-                </p>
-                <h1 className="text-lg font-extrabold tracking-tight text-slate-50 sm:text-xl">
-                  COMMIT RUNNER
-                </h1>
+        <div className="w-full max-w-lg rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] p-4 shadow-2xl sm:p-5">
+          <div className="flex items-center justify-between gap-3 border-b border-[var(--border-subtle)] pb-3">
+            <div>
+              <div className="font-mono text-[10px] font-semibold tracking-widest text-[var(--accent-danger)] uppercase">
+                Collision · Run Complete
               </div>
+              <h2 className="mt-0.5 font-[family-name:var(--font-display)] text-lg font-bold tracking-tight text-[var(--ink-primary)]">
+                Sync Run Telemetry
+              </h2>
             </div>
 
-            <div className="grid grid-cols-2 gap-2 sm:flex sm:items-center sm:gap-3">
-              {/* HUD: Score */}
-              <div className="rounded-xl border border-[#2d1759] bg-[#090414] px-3 py-1.5">
-                <div className="font-mono text-[10px] font-bold tracking-wider text-slate-400">
-                  SCORE
-                </div>
-                <div className="font-mono text-base font-extrabold tabular-nums text-[#f8fafc] sm:text-lg">
-                  {hud.score.toLocaleString()}
-                </div>
-              </div>
+            <button
+              type="button"
+              onClick={handleStartRun}
+              className="min-h-[40px] cursor-pointer rounded border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-3.5 py-2 font-mono text-xs font-semibold tracking-wider text-[var(--ink-primary)] transition hover:border-[var(--ink-secondary)] active:translate-y-[1px]"
+            >
+              Play Again [R]
+            </button>
+          </div>
 
-              {/* HUD: Combo */}
-              <div className="rounded-xl border border-[#2d1759] bg-[#090414] px-3 py-1.5">
-                <div className="font-mono text-[10px] font-bold tracking-wider text-slate-400">
-                  COMBO
-                </div>
-                <div className="flex items-center gap-1.5 font-mono text-base font-extrabold tabular-nums text-[#22d3ee] sm:text-lg">
-                  <span>x{hud.combo}</span>
-                  {hud.multiplierActive && (
-                    <span className="rounded bg-[#ec4899]/25 px-1.5 py-0.5 text-[10px] text-[#ec4899]">
-                      2X
-                    </span>
-                  )}
-                </div>
+          <div className="mt-3 grid grid-cols-2 divide-x divide-y divide-[var(--border-subtle)] overflow-hidden rounded border border-[var(--border-subtle)] bg-[var(--bg-well)] sm:grid-cols-4 sm:divide-y-0">
+            <div className="px-3 py-2.5">
+              <div className="font-mono text-[10px] tracking-wider text-[var(--ink-muted)] uppercase">
+                Score
               </div>
-
-              {/* HUD: #1 Target */}
-              <div className="rounded-xl border border-[#f59e0b]/40 bg-[#090414] px-3 py-1.5">
-                <div className="font-mono text-[10px] font-bold tracking-wider text-[#f59e0b]">
-                  #1 TARGET
-                </div>
-                <div className="truncate font-mono text-xs font-bold tabular-nums text-slate-100 sm:text-sm">
-                  {topTarget
-                    ? `@${topTarget.handle} · ${topTarget.score.toLocaleString()}`
-                    : "OPEN CABINET"}
-                </div>
+              <div className="mt-0.5 font-mono text-lg font-bold tabular-nums text-[var(--accent-signal)]">
+                {summary.score.toLocaleString()}
               </div>
-
-              {/* HUD: Sound Mute Toggle */}
-              <button
-                type="button"
-                onClick={handleToggleMute}
-                aria-pressed={muted}
-                className={`rounded-xl border px-3 py-2 font-mono text-xs font-bold tracking-wider transition ${
-                  muted
-                    ? "border-slate-700 bg-[#090414] text-slate-400 hover:border-slate-500"
-                    : "border-[#10b981]/60 bg-[#090414] text-[#10b981] hover:border-[#10b981]"
-                }`}
-              >
-                {muted ? "🔇 MUTED" : "🔊 SOUND ON"}
-              </button>
+            </div>
+            <div className="px-3 py-2.5">
+              <div className="font-mono text-[10px] tracking-wider text-[var(--ink-muted)] uppercase">
+                Duration
+              </div>
+              <div className="mt-0.5 font-mono text-lg font-bold tabular-nums text-[var(--ink-primary)]">
+                {(summary.durationMs / 1000).toFixed(2)}s
+              </div>
+            </div>
+            <div className="px-3 py-2.5">
+              <div className="font-mono text-[10px] tracking-wider text-[var(--ink-muted)] uppercase">
+                Max Combo
+              </div>
+              <div className="mt-0.5 font-mono text-lg font-bold tabular-nums text-[var(--ink-primary)]">
+                ×{summary.maxCombo}
+              </div>
+            </div>
+            <div className="px-3 py-2.5">
+              <div className="font-mono text-[10px] tracking-wider text-[var(--ink-muted)] uppercase">
+                Commits
+              </div>
+              <div className="mt-0.5 font-mono text-lg font-bold tabular-nums text-[var(--accent-commit-bright)]">
+                {summary.commitsCollected}
+              </div>
             </div>
           </div>
-        </header>
 
-        {/* Main Arcade Cabinet + Overlays */}
+          <form onSubmit={handleSyncScore} className="mt-3.5 space-y-2.5">
+            <div className="flex flex-col gap-2 sm:flex-row">
+              <label className="sr-only" htmlFor="player-handle-input">
+                GitHub handle or tag
+              </label>
+              <input
+                id="player-handle-input"
+                type="text"
+                value={handleInput}
+                onChange={(e) => setHandleInput(e.target.value)}
+                placeholder="@github-handle"
+                maxLength={21}
+                disabled={submitStatus === "success"}
+                className="min-h-[44px] min-w-0 flex-1 rounded border border-[var(--border-strong)] bg-[var(--bg-well)] px-3.5 py-2 font-mono text-sm text-[var(--ink-primary)] placeholder:text-[var(--ink-muted)] focus:border-[var(--accent-signal)] focus:outline-none disabled:opacity-60"
+              />
+              <button
+                type="submit"
+                disabled={!canSubmitScore}
+                className="min-h-[44px] cursor-pointer rounded bg-[var(--accent-signal)] px-4 py-2 font-mono text-xs font-bold tracking-wider text-black uppercase transition hover:brightness-110 active:translate-y-[1px] disabled:cursor-not-allowed disabled:opacity-40 sm:whitespace-nowrap"
+              >
+                {submitStatus === "submitting"
+                  ? "Publishing..."
+                  : submitStatus === "success"
+                    ? "Published"
+                    : "Publish to GitHub"}
+              </button>
+            </div>
+
+            {durationTooShort && (
+              <p className="rounded border border-[var(--accent-amber)]/40 bg-[var(--bg-well)] px-3 py-2 font-mono text-[11px] text-[var(--accent-amber)]">
+                Run lasted {(summary.durationMs / 1000).toFixed(2)}s — survive
+                at least 2.00s to qualify for leaderboard sync.
+              </p>
+            )}
+
+            {!durationTooShort && scoreTooLow && (
+              <p className="rounded border border-[var(--accent-amber)]/40 bg-[var(--bg-well)] px-3 py-2 font-mono text-[11px] text-[var(--accent-amber)]">
+                Score must be at least 1 point before publishing.
+              </p>
+            )}
+
+            {!durationTooShort && !scoreTooLow && handleInvalid && (
+              <p className="rounded border border-[var(--accent-danger)]/50 bg-[var(--bg-well)] px-3 py-2 font-mono text-[11px] text-[#ff7b72]">
+                Handle must be 2–20 chars using letters, numbers, &quot;_&quot;
+                or &quot;-&quot;.
+              </p>
+            )}
+
+            {!durationTooShort &&
+              !scoreTooLow &&
+              !hasHandleText &&
+              submitStatus === "idle" && (
+                <p className="font-mono text-[11px] text-[var(--ink-secondary)]">
+                  Enter your 2–20 char GitHub handle to publish your personal
+                  best.
+                </p>
+              )}
+
+            {submitError && (
+              <p
+                role="alert"
+                className="rounded border border-[var(--accent-danger)]/60 bg-[var(--bg-well)] px-3 py-2 font-mono text-xs text-[#ff7b72]"
+              >
+                {submitError}
+              </p>
+            )}
+
+            {submitResult?.ok && (
+              <div
+                role="status"
+                className={`rounded border px-3 py-2 font-mono text-xs ${
+                  submitResult.simulated
+                    ? "border-[var(--accent-amber)]/50 bg-[var(--bg-well)] text-[var(--accent-amber)]"
+                    : "border-[var(--accent-commit)]/60 bg-[var(--bg-well)] text-[var(--accent-commit-bright)]"
+                }`}
+              >
+                {submitResult.simulated ? (
+                  <span>
+                    <strong>Simulated:</strong> Verified{" "}
+                    {submitResult.score?.toLocaleString()} pts for @
+                    {submitResult.handle} (
+                    {submitResult.message ?? "GITHUB_DISPATCH_TOKEN not set"}).
+                  </span>
+                ) : (
+                  <span>
+                    <strong>Dispatched:</strong>{" "}
+                    {submitResult.score?.toLocaleString()} pts for @
+                    {submitResult.handle} queued for README sync.
+                  </span>
+                )}
+              </div>
+            )}
+          </form>
+        </div>
+      </div>
+    ) : null;
+
+  return (
+    <div className="relative min-h-dvh bg-[var(--bg-canvas)] text-[var(--ink-primary)]">
+      {/* Subtle architectural dot-grid field at top of canvas */}
+      <div
+        aria-hidden="true"
+        className="bg-telemetry-grid pointer-events-none fixed inset-x-0 top-0 h-[420px] [mask-image:linear-gradient(to_bottom,black,transparent)]"
+      />
+
+      {/* Top Instrument Bar */}
+      <header className="relative mx-auto flex max-w-6xl items-center justify-between gap-3 px-3 py-3 sm:px-6 sm:py-4">
+        <div className="flex min-w-0 items-center gap-2.5">
+          {/* Minimal 2x2 Commit Matrix Emblem */}
+          <span
+            aria-hidden="true"
+            className="grid shrink-0 grid-cols-2 gap-[2px] rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-1.5"
+          >
+            <span className="h-2 w-2 rounded-[1px] bg-[var(--accent-commit)]" />
+            <span className="h-2 w-2 rounded-[1px] bg-[var(--accent-commit-bright)]" />
+            <span className="h-2 w-2 rounded-[1px] bg-[var(--border-strong)]" />
+            <span className="h-2 w-2 rounded-[1px] bg-[var(--accent-signal)]" />
+          </span>
+
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <h1 className="truncate font-[family-name:var(--font-display)] text-base font-extrabold tracking-tight text-[var(--ink-primary)] sm:text-xl">
+                Commit Runner
+              </h1>
+              <a
+                href="https://github.com/skillnest05"
+                target="_blank"
+                rel="noreferrer"
+                className="hidden rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-0.5 font-mono text-[10px] text-[var(--ink-secondary)] transition hover:border-[var(--border-strong)] hover:text-[var(--ink-primary)] sm:inline-block"
+              >
+                @skillnest05
+              </a>
+            </div>
+            <p className="hidden font-mono text-[11px] text-[var(--ink-secondary)] sm:block">
+              60fps repository benchmark · live README leaderboard
+            </p>
+          </div>
+        </div>
+
+        {/* Hairline-Segmented Telemetry Readout */}
+        <div className="flex shrink-0 items-stretch divide-x divide-[var(--border-subtle)] overflow-hidden rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)]">
+          <div className="px-2.5 py-1.5 sm:px-3.5">
+            <div className="font-mono text-[9px] tracking-wider text-[var(--ink-muted)] uppercase">
+              Score
+            </div>
+            <div className="font-mono text-sm font-bold tabular-nums text-[var(--ink-primary)] sm:text-base">
+              {hud.score.toLocaleString()}
+            </div>
+          </div>
+
+          <div className="px-2.5 py-1.5 sm:px-3">
+            <div className="font-mono text-[9px] tracking-wider text-[var(--ink-muted)] uppercase">
+              Combo
+            </div>
+            <div className="flex items-center gap-1 font-mono text-sm font-bold tabular-nums text-[var(--ink-primary)] sm:text-base">
+              <span>×{hud.combo}</span>
+              {hud.multiplierActive && (
+                <span className="rounded bg-[var(--accent-ice)]/20 px-1 py-0.5 text-[9px] font-bold text-[var(--accent-ice)]">
+                  2×
+                </span>
+              )}
+            </div>
+          </div>
+
+          <div className="hidden px-3.5 py-1.5 md:block">
+            <div className="font-mono text-[9px] tracking-wider text-[var(--ink-muted)] uppercase">
+              #1 Target
+            </div>
+            <div className="max-w-[240px] truncate font-mono text-xs font-semibold tabular-nums text-[var(--ink-primary)]">
+              {topTarget
+                ? `@${topTarget.handle} · ${topTarget.score.toLocaleString()}`
+                : "No runs yet"}
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={handleToggleMute}
+            aria-pressed={muted}
+            aria-label={muted ? "Unmute sound" : "Mute sound"}
+            className="flex min-w-[44px] cursor-pointer items-center justify-center px-2.5 font-mono text-[11px] font-medium text-[var(--ink-secondary)] transition hover:bg-[var(--bg-elevated)] hover:text-[var(--ink-primary)] sm:px-3"
+          >
+            {muted ? (
+              <span className="text-[var(--ink-muted)]">MUTE</span>
+            ) : (
+              <span className="text-[var(--accent-commit-bright)]">SFX</span>
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setFocusMode(true)}
+            aria-label="Expand fullscreen play mode"
+            className="flex min-w-[44px] cursor-pointer items-center justify-center gap-1.5 px-2.5 font-mono text-[11px] font-semibold text-[var(--accent-signal)] transition hover:bg-[var(--accent-signal)]/10 sm:px-3"
+          >
+            <svg
+              aria-hidden="true"
+              viewBox="0 0 16 16"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.6"
+              className="h-3.5 w-3.5"
+            >
+              <path d="M2 6V2h4M10 2h4v4M14 10v4h-4M6 14H2v-4" />
+            </svg>
+            <span className="hidden sm:inline">EXPAND</span>
+          </button>
+        </div>
+      </header>
+
+      {/* Main Play Stage (Full-bleed on mobile; cleanly framed on desktop; promotes to fixed Focus Mode) */}
+      <main className="relative mx-auto flex max-w-6xl flex-col gap-6 pb-10 sm:px-6">
         <section
-          aria-label="Commit Runner Arcade Cabinet"
-          className="relative rounded-2xl border border-[#a855f7]/50 bg-[#140928]/85 p-3 shadow-[0_0_40px_rgba(236,72,153,0.12)] sm:p-4"
+          aria-label="Commit Runner Playfield"
+          className={
+            focusMode
+              ? "fixed inset-0 z-50 flex h-dvh w-screen flex-col justify-between bg-[var(--bg-canvas)]"
+              : "overflow-hidden border-y border-[var(--border-subtle)] bg-[var(--bg-surface)] sm:rounded-lg sm:border"
+          }
         >
-          <div className="relative">
+          {/* Focus Mode Slim Top Bar */}
+          {focusMode && (
+            <div className="flex shrink-0 items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2 pt-[max(0.5rem,env(safe-area-inset-top))] sm:px-5">
+              <div className="flex items-center gap-4 font-mono">
+                <div>
+                  <span className="text-[10px] text-[var(--ink-muted)] uppercase">
+                    Score{" "}
+                  </span>
+                  <span className="text-sm font-bold tabular-nums text-[var(--ink-primary)]">
+                    {hud.score.toLocaleString()}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-[10px] text-[var(--ink-muted)] uppercase">
+                    Combo{" "}
+                  </span>
+                  <span className="text-sm font-bold tabular-nums text-[var(--accent-signal)]">
+                    ×{hud.combo}
+                  </span>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleToggleMute}
+                  className="min-h-[34px] cursor-pointer rounded border border-[var(--border-subtle)] bg-[var(--bg-well)] px-2.5 font-mono text-[11px] font-medium text-[var(--ink-secondary)]"
+                >
+                  {muted ? "MUTE" : "SFX"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setFocusMode(false)}
+                  className="min-h-[34px] cursor-pointer rounded border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-3 font-mono text-[11px] font-semibold text-[var(--ink-primary)]"
+                >
+                  EXIT ✕
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Relative Canvas Stage + Launch / Gameover Overlays */}
+          <div
+            className={`relative ${
+              focusMode
+                ? "flex min-h-0 flex-1 flex-col justify-center bg-[var(--bg-well)]"
+                : ""
+            }`}
+          >
             <CommitRunnerCanvas
               cabinetStatus={cabinetStatus}
               runSeed={runSeed}
+              focusMode={focusMode}
               onStartRun={handleStartRun}
               onHudUpdate={setHud}
               onGameOver={handleGameOver}
             />
 
-            {/* Instant-Play Start Overlay */}
+            {/* Minimal Ready Launch Overlay (keeps runner track visible beneath) */}
             {cabinetStatus === "ready" && (
-              <div className="mt-3 flex items-center justify-center rounded-xl border border-[#a855f7]/50 bg-[#090414]/90 p-4 backdrop-blur-xs md:absolute md:inset-0 md:mt-0 md:bg-[#090414]/78">
-                <div className="mx-auto flex max-w-xl flex-col items-center text-center">
-                  <span className="rounded-full border border-[#22d3ee]/50 bg-[#140928] px-3 py-1 font-mono text-[11px] font-bold tracking-widest text-[#22d3ee]">
-                    ZERO LOGIN · 60FPS SYNTHGRID RUNNER
+              <div
+                className={`pointer-events-none absolute inset-x-0 top-0 z-10 flex items-center justify-center p-3 pb-10 sm:p-4 md:pb-4 ${
+                  focusMode
+                    ? "bottom-[112px] sm:bottom-[96px] [@media(max-height:500px)]:bottom-[64px] lg:bottom-0"
+                    : "h-[min(45dvh,320px)] min-h-[260px] md:inset-0 md:h-auto"
+                }`}
+              >
+                <div className="pointer-events-auto flex max-w-md flex-col items-center rounded-lg border border-[var(--border-strong)] bg-[#0b0d11]/90 px-4 py-3.5 text-center backdrop-blur-xs sm:px-7 sm:py-6">
+                  <span className="font-mono text-[10px] font-semibold tracking-widest text-[var(--accent-commit-bright)] uppercase">
+                    Ready · Instant Run
                   </span>
-                  <h2 className="mt-3 bg-gradient-to-r from-[#f59e0b] via-[#ec4899] to-[#22d3ee] bg-clip-text text-2xl font-extrabold tracking-tight text-transparent sm:text-4xl">
-                    SHIP COMMITS. DODGE CONFLICTS.
+                  <h2 className="mt-1.5 font-[family-name:var(--font-display)] text-xl font-extrabold tracking-tight text-[var(--ink-primary)] sm:text-3xl">
+                    Ship commits. Dodge conflicts.
                   </h2>
-                  <p className="mt-2 max-w-md text-xs text-slate-300 sm:text-sm">
-                    Press <kbd className="rounded border border-[#2d1759] bg-[#140928] px-1.5 py-0.5 font-mono text-[#22d3ee]">Space</kbd> /{" "}
-                    <kbd className="rounded border border-[#2d1759] bg-[#140928] px-1.5 py-0.5 font-mono text-[#22d3ee]">↑</kbd> to
-                    jump (2× mid-air) and{" "}
-                    <kbd className="rounded border border-[#2d1759] bg-[#140928] px-1.5 py-0.5 font-mono text-[#f59e0b]">↓</kbd>{" "}
-                    to slide under firewalls.
+                  <p className="mt-1.5 text-xs text-[var(--ink-secondary)] sm:text-sm">
+                    <span className="hidden md:inline">
+                      Press{" "}
+                      <kbd className="rounded border border-[var(--border-strong)] bg-[var(--bg-well)] px-1.5 py-0.5 font-mono text-[11px] text-[var(--ink-primary)]">
+                        Space
+                      </kbd>{" "}
+                      to jump (2×) ·{" "}
+                      <kbd className="rounded border border-[var(--border-strong)] bg-[var(--bg-well)] px-1.5 py-0.5 font-mono text-[11px] text-[var(--ink-primary)]">
+                        ↓
+                      </kbd>{" "}
+                      to slide under firewalls.
+                    </span>
+                    <span className="md:hidden">
+                      Jump over conflict spikes · Slide under firewalls.
+                    </span>
                   </p>
 
-                  <div className="mt-3 flex flex-wrap justify-center gap-1.5 font-mono text-[10px] font-bold">
-                    <span className="rounded border border-[#ec4899]/60 bg-[#140928] px-2 py-1 text-[#ec4899]">
-                      EssayAI · 2× SCORE
-                    </span>
-                    <span className="rounded border border-[#f59e0b]/60 bg-[#140928] px-2 py-1 text-[#f59e0b]">
-                      NexusDesk · SHIELD
-                    </span>
-                    <span className="rounded border border-[#a855f7]/60 bg-[#140928] px-2 py-1 text-[#a855f7]">
-                      APIx · TURBO SMASH
-                    </span>
-                    <span className="rounded border border-[#22d3ee]/60 bg-[#140928] px-2 py-1 text-[#22d3ee]">
-                      MahaSetu · MAGNET
-                    </span>
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={handleStartRun}
-                    className="mt-4 cursor-pointer rounded-xl border border-white/25 bg-gradient-to-r from-[#ec4899] to-[#a855f7] px-7 py-3 font-mono text-sm font-extrabold tracking-wider text-white shadow-[0_0_24px_rgba(236,72,153,0.45)] transition hover:scale-[1.02] hover:brightness-110 active:scale-[0.99]"
-                  >
-                    ▶ START RUN (SPACE / TAP)
-                  </button>
-                </div>
-              </div>
-            )}
-
-            {/* Crisp Game Over & GitHub Sync Overlay */}
-            {cabinetStatus === "gameover" && summary && (
-              <div className="mt-3 rounded-xl border border-[#ec4899]/60 bg-[#090414]/95 p-4 backdrop-blur-sm md:absolute md:inset-0 md:z-20 md:mt-0 md:flex md:items-center md:justify-center md:bg-[#090414]/84">
-                <div className="w-full max-w-2xl rounded-xl border border-[#2d1759] bg-[#140928]/95 p-4 shadow-[0_0_32px_rgba(236,72,153,0.22)]">
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#2d1759] pb-2.5">
-                    <div className="flex items-center gap-2">
-                      <span className="inline-block h-2.5 w-2.5 rounded-full bg-[#f43f5e] shadow-[0_0_8px_#f43f5e]" />
-                      <h2 className="font-mono text-base font-extrabold tracking-wider text-[#f43f5e]">
-                        RUN TERMINATED // GAME OVER
-                      </h2>
-                    </div>
+                  <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
                     <button
                       type="button"
                       onClick={handleStartRun}
-                      className="cursor-pointer rounded-lg border border-[#22d3ee]/70 bg-[#090414] px-3.5 py-1.5 font-mono text-xs font-extrabold tracking-wider text-[#22d3ee] transition hover:bg-[#22d3ee]/15"
+                      className="min-h-[44px] cursor-pointer rounded bg-[var(--accent-signal)] px-6 py-2.5 font-mono text-xs font-bold tracking-wider text-black uppercase transition hover:brightness-110 active:translate-y-[1px]"
                     >
-                      ↻ PLAY AGAIN [R]
+                      Start Run
                     </button>
-                  </div>
-
-                  {/* Run Telemetry Stats */}
-                  <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
-                    <div className="rounded-lg border border-[#2d1759] bg-[#090414] px-3 py-2">
-                      <div className="font-mono text-[10px] text-slate-400">
-                        FINAL SCORE
-                      </div>
-                      <div className="font-mono text-lg font-extrabold tabular-nums text-[#f59e0b]">
-                        {summary.score.toLocaleString()}
-                      </div>
-                    </div>
-                    <div className="rounded-lg border border-[#2d1759] bg-[#090414] px-3 py-2">
-                      <div className="font-mono text-[10px] text-slate-400">
-                        DURATION
-                      </div>
-                      <div className="font-mono text-lg font-extrabold tabular-nums text-slate-100">
-                        {(summary.durationMs / 1000).toFixed(2)}s
-                      </div>
-                    </div>
-                    <div className="rounded-lg border border-[#2d1759] bg-[#090414] px-3 py-2">
-                      <div className="font-mono text-[10px] text-slate-400">
-                        MAX COMBO
-                      </div>
-                      <div className="font-mono text-lg font-extrabold tabular-nums text-[#22d3ee]">
-                        x{summary.maxCombo}
-                      </div>
-                    </div>
-                    <div className="rounded-lg border border-[#2d1759] bg-[#090414] px-3 py-2">
-                      <div className="font-mono text-[10px] text-slate-400">
-                        COMMITS
-                      </div>
-                      <div className="font-mono text-lg font-extrabold tabular-nums text-[#10b981]">
-                        {summary.commitsCollected}
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* GitHub Handle + Sync Form */}
-                  <form onSubmit={handleSyncScore} className="mt-3 space-y-2.5">
-                    <div className="flex flex-col gap-2 sm:flex-row">
-                      <label className="sr-only" htmlFor="player-handle-input">
-                        GitHub handle or arcade tag
-                      </label>
-                      <input
-                        id="player-handle-input"
-                        type="text"
-                        value={handleInput}
-                        onChange={(e) => setHandleInput(e.target.value)}
-                        placeholder="@github-handle (2–20 chars)"
-                        maxLength={21}
-                        disabled={submitStatus === "success"}
-                        className="min-w-0 flex-1 rounded-lg border border-[#2d1759] bg-[#090414] px-3.5 py-2.5 font-mono text-sm text-slate-100 placeholder:text-slate-500 focus:border-[#22d3ee] focus:outline-none disabled:opacity-60"
-                      />
+                    {!focusMode && (
                       <button
-                        type="submit"
-                        disabled={!canSubmitScore}
-                        className="cursor-pointer rounded-lg border border-[#ec4899]/70 bg-gradient-to-r from-[#ec4899] to-[#a855f7] px-4 py-2.5 font-mono text-xs font-extrabold tracking-wider text-white transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-45 sm:whitespace-nowrap"
+                        type="button"
+                        onClick={() => {
+                          setFocusMode(true);
+                          handleStartRun();
+                        }}
+                        className="min-h-[44px] cursor-pointer rounded border border-[var(--border-strong)] bg-[var(--bg-surface)] px-4 py-2.5 font-mono text-xs font-semibold tracking-wider text-[var(--ink-primary)] transition hover:bg-[var(--bg-elevated)] md:hidden"
                       >
-                        {submitStatus === "submitting"
-                          ? "SYNCING..."
-                          : submitStatus === "success"
-                            ? "✓ SYNCED"
-                            : "SYNC TO GITHUB README"}
+                        Full Screen
                       </button>
-                    </div>
-
-                    {/* Validation & Dispatch Feedback */}
-                    {durationTooShort && (
-                      <p className="rounded-lg border border-[#f59e0b]/40 bg-[#090414] px-3 py-1.5 font-mono text-[11px] text-[#f59e0b]">
-                        Run lasted {(summary.durationMs / 1000).toFixed(2)}s —
-                        survive at least 2.00s to qualify for leaderboard sync.
-                      </p>
                     )}
-
-                    {!durationTooShort && scoreTooLow && (
-                      <p className="rounded-lg border border-[#f59e0b]/40 bg-[#090414] px-3 py-1.5 font-mono text-[11px] text-[#f59e0b]">
-                        Score must be at least 1 point before syncing.
-                      </p>
-                    )}
-
-                    {!durationTooShort && !scoreTooLow && handleInvalid && (
-                      <p className="rounded-lg border border-[#f43f5e]/50 bg-[#090414] px-3 py-1.5 font-mono text-[11px] text-[#fda4af]">
-                        Handle must be 2–20 chars using letters, numbers, &quot;_&quot;
-                        or &quot;-&quot; (optional leading @).
-                      </p>
-                    )}
-
-                    {!durationTooShort &&
-                      !scoreTooLow &&
-                      !hasHandleText &&
-                      submitStatus === "idle" && (
-                        <p className="font-mono text-[11px] text-slate-400">
-                          Enter a valid 2–20 character GitHub handle or tag to
-                          publish your run.
-                        </p>
-                      )}
-
-                    {submitError && (
-                      <p
-                        role="alert"
-                        className="rounded-lg border border-[#f43f5e]/60 bg-[#090414] px-3 py-2 font-mono text-xs text-[#fda4af]"
-                      >
-                        {submitError}
-                      </p>
-                    )}
-
-                    {submitResult?.ok && (
-                      <div
-                        role="status"
-                        className={`rounded-lg border px-3 py-2 font-mono text-xs ${
-                          submitResult.simulated
-                            ? "border-[#f59e0b]/60 bg-[#090414] text-[#f59e0b]"
-                            : "border-[#10b981]/60 bg-[#090414] text-[#10b981]"
-                        }`}
-                      >
-                        {submitResult.simulated ? (
-                          <span>
-                            <strong>SIMULATED MODE:</strong> Verified{" "}
-                            {submitResult.score?.toLocaleString()} PTS for @
-                            {submitResult.handle} locally (
-                            {submitResult.message ??
-                              "GITHUB_DISPATCH_TOKEN not configured"}
-                            ).
-                          </span>
-                        ) : (
-                          <span>
-                            <strong>LIVE GITHUB DISPATCHED:</strong>{" "}
-                            {submitResult.score?.toLocaleString()} PTS for @
-                            {submitResult.handle} queued for README sync!
-                          </span>
-                        )}
-                      </div>
-                    )}
-                  </form>
+                  </div>
                 </div>
               </div>
             )}
+
+            {gameOverPanel}
           </div>
 
           {/* Desktop Control Strip */}
-          <div className="mt-3 hidden flex-wrap items-center justify-between gap-2 border-t border-[#2d1759]/80 pt-2.5 font-mono text-[11px] text-slate-400 md:flex">
-            <span>
-              CONTROLS: <strong className="text-[#22d3ee]">SPACE / ↑ / W</strong>{" "}
-              JUMP &amp; DOUBLE JUMP ·{" "}
-              <strong className="text-[#f59e0b]">↓ / S</strong> SLIDE / FAST-FALL
-            </span>
-            <span>
-              <strong className="text-[#10b981]">COMMIT</strong> +50×COMBO ·{" "}
-              <strong className="text-[#ec4899]">ESSAYAI</strong> 2× ·{" "}
-              <strong className="text-[#f59e0b]">NEXUSDESK</strong> SHIELD ·{" "}
-              <strong className="text-[#a855f7]">APIX</strong> TURBO ·{" "}
-              <strong className="text-[#22d3ee]">MAHASETU</strong> MAGNET
-            </span>
-          </div>
+          {!focusMode && (
+            <div className="hidden items-center justify-between gap-4 border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-2.5 font-mono text-[11px] text-[var(--ink-secondary)] md:flex">
+              <div className="flex items-center gap-4">
+                <span>
+                  <kbd className="rounded border border-[var(--border-strong)] bg-[var(--bg-well)] px-1.5 py-0.5 text-[10px] text-[var(--ink-primary)]">
+                    SPACE
+                  </kbd>{" "}
+                  /{" "}
+                  <kbd className="rounded border border-[var(--border-strong)] bg-[var(--bg-well)] px-1.5 py-0.5 text-[10px] text-[var(--ink-primary)]">
+                    ↑
+                  </kbd>{" "}
+                  Jump (2×)
+                </span>
+                <span>
+                  <kbd className="rounded border border-[var(--border-strong)] bg-[var(--bg-well)] px-1.5 py-0.5 text-[10px] text-[var(--ink-primary)]">
+                    ↓
+                  </kbd>{" "}
+                  /{" "}
+                  <kbd className="rounded border border-[var(--border-strong)] bg-[var(--bg-well)] px-1.5 py-0.5 text-[10px] text-[var(--ink-primary)]">
+                    S
+                  </kbd>{" "}
+                  Slide / Fast-Fall
+                </span>
+                <span>
+                  <kbd className="rounded border border-[var(--border-strong)] bg-[var(--bg-well)] px-1.5 py-0.5 text-[10px] text-[var(--ink-primary)]">
+                    F
+                  </kbd>{" "}
+                  Focus Mode
+                </span>
+              </div>
+              <span className="text-[var(--ink-muted)]">
+                COLLECT GREEN NODES · BUILD COMBO TO ×15
+              </span>
+            </div>
+          )}
         </section>
 
-        {/* Live Top 10 Leaderboard */}
-        <LeaderboardPanel
-          entries={entries}
-          source={leaderboardSource}
-          updatedAt={leaderboardUpdatedAt}
-          loading={leaderboardLoading}
-          highlightHandle={highlightedHandle}
-          onRefresh={() => void fetchLeaderboard()}
-        />
+        {/* Below-the-fold Asymmetric Reference + Leaderboard Grid */}
+        <div className="grid grid-cols-1 items-start gap-6 px-3 sm:px-0 lg:grid-cols-12">
+          {/* Field Manual & Skillnest Modules (5 cols) */}
+          <aside className="space-y-4 lg:col-span-5">
+            <section className="overflow-hidden rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)]">
+              <div className="border-b border-[var(--border-subtle)] px-4 py-3">
+                <h2 className="font-mono text-xs font-semibold tracking-widest text-[var(--ink-primary)] uppercase">
+                  Track Spec &amp; Hazards
+                </h2>
+              </div>
+              <div className="divide-y divide-[var(--border-subtle)] text-xs">
+                <div className="flex items-center justify-between gap-3 px-4 py-3">
+                  <div className="flex items-center gap-2.5">
+                    <span className="h-2.5 w-2.5 rotate-45 bg-[var(--accent-commit-bright)]" />
+                    <span className="font-mono font-semibold text-[var(--ink-primary)]">
+                      Commit Node
+                    </span>
+                  </div>
+                  <span className="font-mono text-[var(--accent-commit-bright)]">
+                    +50 × Combo
+                  </span>
+                </div>
 
-        {/* Subtle Arcade Footer */}
-        <footer className="flex flex-wrap items-center justify-between gap-3 border-t border-[#2d1759]/70 pt-4 font-mono text-xs text-slate-400">
-          <span>SKILLNEST ARCADE · BUILT BY DHEERAJ TOLANI (@skillnest05)</span>
+                <div className="flex items-center justify-between gap-3 px-4 py-3">
+                  <div className="flex items-center gap-2.5">
+                    <span className="h-2.5 w-2.5 bg-[var(--accent-danger)]" />
+                    <span className="font-mono font-semibold text-[var(--ink-primary)]">
+                      Merge Conflict
+                    </span>
+                  </div>
+                  <span className="font-mono text-[var(--ink-secondary)]">
+                    Jump Over
+                  </span>
+                </div>
+
+                <div className="flex items-center justify-between gap-3 px-4 py-3">
+                  <div className="flex items-center gap-2.5">
+                    <span className="h-2.5 w-2.5 bg-[var(--accent-amber)]" />
+                    <span className="font-mono font-semibold text-[var(--ink-primary)]">
+                      Firewall Gate
+                    </span>
+                  </div>
+                  <span className="font-mono text-[var(--accent-ice)]">
+                    Slide Under
+                  </span>
+                </div>
+              </div>
+            </section>
+
+            <section className="overflow-hidden rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)]">
+              <div className="border-b border-[var(--border-subtle)] px-4 py-3">
+                <h2 className="font-mono text-xs font-semibold tracking-widest text-[var(--ink-primary)] uppercase">
+                  Power Loadout
+                </h2>
+              </div>
+              <ul className="divide-y divide-[var(--border-subtle)] text-xs">
+                {MODULES.map((mod) => (
+                  <li
+                    key={mod.name}
+                    className="flex items-center justify-between gap-3 px-4 py-2.5"
+                  >
+                    <div className="flex items-center gap-2.5">
+                      <span className={`h-2 w-2 rounded-full ${mod.color}`} />
+                      <span className="font-mono font-semibold text-[var(--ink-primary)]">
+                        {mod.name}
+                      </span>
+                    </div>
+                    <span className="font-mono text-[var(--ink-secondary)]">
+                      {mod.effect} ·{" "}
+                      <span className="text-[var(--ink-muted)]">
+                        {mod.duration}
+                      </span>
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          </aside>
+
+          {/* Verified Leaderboard (7 cols) */}
+          <div className="lg:col-span-7">
+            <LeaderboardPanel
+              entries={entries}
+              source={leaderboardSource}
+              updatedAt={leaderboardUpdatedAt}
+              loading={leaderboardLoading}
+              highlightHandle={highlightedHandle}
+              onRefresh={() => void fetchLeaderboard()}
+            />
+          </div>
+        </div>
+
+        {/* Restrained Footer */}
+        <footer className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--border-subtle)] px-3 pt-5 font-mono text-[11px] text-[var(--ink-muted)] sm:px-0">
+          <span>SKILLNEST05 · DHEERAJ TOLANI</span>
           <nav aria-label="Skillnest Links" className="flex flex-wrap gap-4">
             <a
               href="https://github.com/skillnest05"
               target="_blank"
               rel="noreferrer"
-              className="text-[#22d3ee] transition hover:text-white"
+              className="transition hover:text-[var(--ink-primary)]"
             >
               github.com/skillnest05 ↗
             </a>
@@ -614,13 +873,13 @@ export default function ArcadePage() {
               href="https://skillnest-beige.vercel.app"
               target="_blank"
               rel="noreferrer"
-              className="text-[#ec4899] transition hover:text-white"
+              className="transition hover:text-[var(--ink-primary)]"
             >
-              skillnest-beige.vercel.app ↗
+              Portfolio ↗
             </a>
             <a
               href="mailto:skillnest05@gmail.com"
-              className="text-[#f59e0b] transition hover:text-white"
+              className="transition hover:text-[var(--ink-primary)]"
             >
               skillnest05@gmail.com
             </a>

@@ -1,21 +1,40 @@
-import type { Metadata } from "next";
-import { JetBrains_Mono, Space_Grotesk } from "next/font/google";
+import type { Metadata, Viewport } from "next";
+import {
+  Bricolage_Grotesque,
+  IBM_Plex_Mono,
+  Instrument_Sans,
+} from "next/font/google";
 import "./globals.css";
 
-const spaceGrotesk = Space_Grotesk({
+const bricolage = Bricolage_Grotesque({
   subsets: ["latin"],
-  variable: "--font-space-grotesk",
+  variable: "--font-display",
+  weight: ["600", "700", "800"],
 });
 
-const jetbrainsMono = JetBrains_Mono({
+const instrumentSans = Instrument_Sans({
   subsets: ["latin"],
-  variable: "--font-jetbrains-mono",
+  variable: "--font-sans",
+  weight: ["400", "500", "600", "700"],
+});
+
+const ibmPlexMono = IBM_Plex_Mono({
+  subsets: ["latin"],
+  variable: "--font-mono",
+  weight: ["400", "500", "600", "700"],
 });
 
 export const metadata: Metadata = {
-  title: "Skillnest Arcade — Commit Runner",
+  title: "Commit Runner — Skillnest05",
   description:
-    "Cyber-arcade endless runner wired to the skillnest05 GitHub commit leaderboard.",
+    "60fps endless runner benchmark wired directly to the skillnest05 GitHub profile leaderboard.",
+};
+
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+  viewportFit: "cover",
+  themeColor: "#0a0c0f",
 };
 
 export default function RootLayout({
@@ -26,9 +45,9 @@ export default function RootLayout({
   return (
     <html
       lang="en"
-      className={`${spaceGrotesk.variable} ${jetbrainsMono.variable} dark`}
+      className={`${bricolage.variable} ${instrumentSans.variable} ${ibmPlexMono.variable} dark`}
     >
-      <body className="min-h-screen bg-[#090414] text-slate-100 antialiased selection:bg-[#ec4899]/30 selection:text-[#22d3ee]">
+      <body className="min-h-dvh bg-[var(--bg-canvas)] text-[var(--ink-primary)] antialiased selection:bg-[#ff5500]/25 selection:text-[#f0f3f6]">
         {children}
       </body>
     </html>
